@@ -18,7 +18,9 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith("/admin/login/");
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  const supabaseKey =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
   // Fail closed when Supabase configuration is missing.
   if (!supabaseUrl || !supabaseKey) {
