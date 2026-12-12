@@ -88,12 +88,15 @@ export function normalizeArabicText(text: string): string {
     .toLowerCase();
 }
 
-export function getWhatsAppNumber(): string {
-  const num = process.env.NEXT_PUBLIC_ADMIN_WHATSAPP_NUMBER?.trim();
-  if (!num) {
-    return "201012345678";
-  }
-  return num;
+export function getWhatsAppNumber(): string | null {
+  const num = process.env.NEXT_PUBLIC_ADMIN_WHATSAPP_NUMBER?.replace(/\D/g, "").trim();
+  return num || null;
+}
+
+export function getProviderTypeLabel(type?: string | null): string | null {
+  if (type === "owner") return "من المالك مباشرة";
+  if (type === "broker") return "عبر وسيط عقاري";
+  return null;
 }
 
 export function buildBookingWhatsAppUrl({
@@ -104,13 +107,15 @@ export function buildBookingWhatsAppUrl({
   price,
   propertyUrl,
 }: {
-  phoneNumber: string;
+  phoneNumber: string | null | undefined;
   code: string;
   title: string;
   location?: string | null;
   price: number;
   propertyUrl?: string;
 }): string {
+  const cleanPhone = phoneNumber?.replace(/\D/g, "").trim();
+  if (!cleanPhone) return "";
   const locLine = location ? `\n📍 الموقع: ${location}` : "";
   const linkLine = propertyUrl ? `\n🔗 رابط الإعلان: ${propertyUrl}` : "";
   const message = `السلام عليكم، أرغب في حجز ومعاينة السكن التالي:
@@ -119,25 +124,29 @@ export function buildBookingWhatsAppUrl({
 💰 السعر: ${formatPrice(price)} ج.م${linkLine}
 — تم الإرسال من منصة سكن طلاب العريش`;
 
-  return `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
 
-export function buildOwnerWhatsAppUrl(phoneNumber: string): string {
-  const message = `السلام عليكم، أنا صاحب سكن في العريش وأرغب في عرض شقتي/سكني على منصة "سكن طلاب العريش"`;
-  return `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
+export function buildOwnerWhatsAppUrl(phoneNumber: string | null | undefined): string {
+  const cleanPhone = phoneNumber?.replace(/\D/g, "").trim();
+  if (!cleanPhone) return "";
+  const message = `السلام عليكم، أرغب في عرض سكن للطلاب على منصة «سكن طلاب العريش».`;
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
 }
 
 export function buildWhatsAppUrl(
-  phoneNumber: string,
+  phoneNumber: string | null | undefined,
   code: string,
   location?: string | null,
   price?: number,
   title?: string,
   propertyUrl?: string
 ): string {
+  const cleanPhone = phoneNumber?.replace(/\D/g, "").trim();
+  if (!cleanPhone) return "";
   if (title && price) {
     return buildBookingWhatsAppUrl({
-      phoneNumber,
+      phoneNumber: cleanPhone,
       code,
       title,
       location,
@@ -149,7 +158,44 @@ export function buildWhatsAppUrl(
   const priceText = price ? ` والمعروض بسعر ${formatPrice(price)} ج` : "";
   const linkText = propertyUrl ? `\n🔗 رابط الإعلان: ${propertyUrl}` : "";
   const message = `السلام عليكم، أرغب في حجز ومعاينة السكن كود: ${code}${locText}${priceText}${linkText}`;
-  return `https://wa.me/${phoneNumber}?text=${encodeURIComponent(message)}`;
+  return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
+}
+
+export function getCardThumbnailUrl(imageUrl: string): string {
+  if (!imageUrl) return imageUrl;
+  if (imageUrl.includes("?thumb=1")) {
+    return imageUrl.replace(/\.webp\?thumb=1$/i, "_thumb.webp");
+  }
+  return imageUrl;
+}
+
+export function isPrecompressedWebp(imageUrl: string): boolean {
+  if (!imageUrl) return false;
+  return /\.webp(\?.*)?$/i.test(imageUrl) && imageUrl.includes("/storage/v1/object/public/");
+}
+
+export function sortProperties<
+  T extends {
+    status: string;
+    price: number;
+    walking_minutes_to_university?: number | null;
+    created_at: string;
+  },
+>(properties: T[], sort: string = "newest"): T[] {
+  return [...properties].sort((a, b) => {
+    const rankA = a.status === "booked" ? 1 : 0;
+    const rankB = b.status === "booked" ? 1 : 0;
+    if (rankA !== rankB) return rankA - rankB;
+    if (sort === "price_asc") return a.price - b.price;
+    if (sort === "price_desc") return b.price - a.price;
+    if (sort === "walking_asc") {
+      return (
+        (a.walking_minutes_to_university ?? 9999) -
+        (b.walking_minutes_to_university ?? 9999)
+      );
+    }
+    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+  });
 }
 
 export const AMENITY_OPTIONS = [

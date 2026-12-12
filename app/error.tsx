@@ -14,6 +14,25 @@ export default function ErrorBoundary({
 }) {
   useEffect(() => {
     console.error("App error boundary caught:", error);
+    try {
+      const payload = JSON.stringify({
+        message: error?.message || "Route error",
+        digest: error?.digest,
+        path: typeof window !== "undefined" ? window.location.pathname : undefined,
+      });
+      if (typeof navigator !== "undefined" && navigator.sendBeacon) {
+        navigator.sendBeacon("/api/client-error", payload);
+      } else {
+        fetch("/api/client-error", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore monitoring failure
+    }
   }, [error]);
 
   return (

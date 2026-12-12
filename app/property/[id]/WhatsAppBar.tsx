@@ -6,7 +6,7 @@ import { MessageSquare } from "lucide-react";
 
 interface WhatsAppBarProps {
   propertyId?: string;
-  phoneNumber: string;
+  phoneNumber: string | null;
   code: string;
   title?: string;
   location: string;
@@ -68,16 +68,26 @@ export default function WhatsAppBar({
           </p>
         </div>
 
-        <a
-          href={initialUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={handleClick}
-          className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white px-5 py-2.5 text-xs font-bold shadow-md transition-all shrink-0 active:scale-95 cursor-pointer"
-        >
-          <MessageSquare className="h-4 w-4" />
-          <span>تواصل واتساب</span>
-        </a>
+        {initialUrl ? (
+          <a
+            href={initialUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={handleClick}
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white px-5 py-2.5 text-xs font-bold shadow-md transition-all shrink-0 active:scale-95 cursor-pointer"
+          >
+            <MessageSquare className="h-4 w-4" />
+            <span>تواصل واتساب</span>
+          </a>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-300 text-slate-600 px-4 py-2.5 text-xs font-bold shrink-0 cursor-not-allowed"
+          >
+            <span>التواصل غير متاح</span>
+          </button>
+        )}
       </div>
     </div>
   );

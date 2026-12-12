@@ -5,7 +5,7 @@ import { buildBookingWhatsAppUrl } from "@/lib/utils";
 
 interface WhatsAppBookingButtonProps {
   propertyId: string;
-  phoneNumber?: string;
+  phoneNumber?: string | null;
   code?: string;
   title?: string;
   location?: string | null;
@@ -73,8 +73,13 @@ export default function WhatsAppBookingButton({
 
   if (!initialHref) {
     return (
-      <button disabled className={`opacity-50 cursor-not-allowed ${className}`}>
-        {children || "حجز عبر واتساب"}
+      <button
+        type="button"
+        disabled
+        title="رقم التواصل عبر واتساب غير متاح حالياً"
+        className={`opacity-50 cursor-not-allowed ${className}`}
+      >
+        <span>التواصل غير متاح</span>
       </button>
     );
   }

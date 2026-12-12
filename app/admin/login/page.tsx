@@ -155,6 +155,14 @@ function LoginForm() {
           </span>
         </div>
       )}
+      {urlError === "config_error" && !error && (
+        <div className="rounded-xl bg-rose-50 border border-rose-200 p-3.5 text-xs font-semibold text-rose-800 leading-relaxed text-right flex items-start gap-2">
+          <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+          <span>
+            إعدادات المشرف غير مكتملة في الخادم (ADMIN_EMAIL غير مضبوط). يرجى ضبطه أولاً للمتابعة.
+          </span>
+        </div>
+      )}
 
       {/* Auth Form */}
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">

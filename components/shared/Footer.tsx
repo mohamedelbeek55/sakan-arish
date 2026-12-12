@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { MapPin, MessageSquare } from "lucide-react";
 import { usePathname } from "next/navigation";
+import { getWhatsAppNumber } from "@/lib/utils";
 
 export default function Footer() {
   const pathname = usePathname();
   const isAdminRoute = pathname?.startsWith("/admin");
-  const whatsappNumber = process.env.NEXT_PUBLIC_ADMIN_WHATSAPP_NUMBER?.trim() || "201012345678";
+  const whatsappNumber = getWhatsAppNumber();
 
   // Minimal footer for admin dashboard and login
   if (isAdminRoute) {
@@ -34,7 +35,7 @@ export default function Footer() {
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-600 max-w-md leading-relaxed">
-              المنصة الأهلية المستقلة لمساعدة طلاب جامعة سيناء وجامعة العريش في إيجاد سكن جامعي آمن ومريح وموثوق بمحافظة شمال سيناء بدون وسطاء أو عمولات.
+              منصة مستقلة لمساعدة طلاب جامعة سيناء وجامعة العريش في إيجاد سكن جامعي واضح ومناسب في شمال سيناء بدون أي رسوم على الطالب.
             </p>
           </div>
 
@@ -75,17 +76,24 @@ export default function Footer() {
             <p className="text-xs text-slate-500 mb-2.5 leading-relaxed">
               للاستفسارات ومساعدة الطلاب وأولياء الأمور:
             </p>
-            <a
-              href={`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
-                "السلام عليكم، أحتاج مساعدة واستفسار بخصوص السكن في العريش."
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 text-xs font-bold text-[#16A34A] hover:underline bg-emerald-50 border border-emerald-200/80 px-3 py-2 rounded-xl"
-            >
-              <MessageSquare className="h-4 w-4 text-[#16A34A]" />
-              دعم الطلاب عبر واتساب
-            </a>
+            {whatsappNumber ? (
+              <a
+                href={`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
+                  "السلام عليكم، أحتاج مساعدة واستفسار بخصوص السكن في العريش."
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 text-xs font-bold text-[#16A34A] hover:underline bg-emerald-50 border border-emerald-200/80 px-3 py-2 rounded-xl"
+              >
+                <MessageSquare className="h-4 w-4 text-[#16A34A]" />
+                تواصل مع إدارة المنصة عبر واتساب
+              </a>
+            ) : (
+              <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-500 bg-slate-100 border border-slate-200 px-3 py-2 rounded-xl">
+                <MessageSquare className="h-4 w-4 text-slate-400" />
+                التواصل عبر واتساب غير متاح حالياً
+              </span>
+            )}
           </div>
         </div>
 

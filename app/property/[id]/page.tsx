@@ -33,9 +33,12 @@ import {
   getRentalTypePriceLabel,
   buildBookingWhatsAppUrl,
   getWhatsAppNumber,
+  getProviderTypeLabel,
 } from "@/lib/utils";
 import type { Metadata } from "next";
-import { getPropertyById } from "@/lib/properties-store";
+import { getPublicPropertyById } from "@/lib/properties-store";
+
+export const revalidate = 300;
 
 const amenityIcons: Record<string, React.ReactNode> = {
   تكييف: <Snowflake className="h-5 w-5" />,
@@ -57,7 +60,12 @@ export async function generateMetadata({
   params,
 }: PropertyPageProps): Promise<Metadata> {
   const { id } = await params;
-  const item = await getPropertyById(id);
+  let item = null;
+  try {
+    item = await getPublicPropertyById(id);
+  } catch {
+    return { title: "سكن طلاب العريش" };
+  }
 
   if (!item) return { title: "سكن غير موجود | سكن طلاب العريش" };
 
@@ -100,25 +108,28 @@ export default async function PropertyDetailPage({
   params,
 }: PropertyPageProps) {
   const { id } = await params;
-  const p = await getPropertyById(id);
+  const p = await getPublicPropertyById(id);
 
   if (!p) {
     notFound();
   }
 
   const whatsappNumber = getWhatsAppNumber();
+  const providerLabel = getProviderTypeLabel(p.provider_type);
   const siteUrl =
     process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://sakan-arish.vercel.app";
   const propertyUrl = `${siteUrl}/property/${p.id}`;
 
-  const whatsappBookingUrl = buildBookingWhatsAppUrl({
-    phoneNumber: whatsappNumber,
-    code: p.code,
-    title: p.title,
-    location: p.location_desc,
-    price: p.price,
-    propertyUrl,
-  });
+  const whatsappBookingUrl = whatsappNumber
+    ? buildBookingWhatsAppUrl({
+        phoneNumber: whatsappNumber,
+        code: p.code,
+        title: p.title,
+        location: p.location_desc,
+        price: p.price,
+        propertyUrl,
+      })
+    : "";
 
   const campusTitle =
     p.area === "al_masaeed"
@@ -170,6 +181,17 @@ export default async function PropertyDetailPage({
               >
                 {getGenderLabel(p.gender)}
               </span>
+              {providerLabel && (
+                <span className="px-2.5 py-1 rounded-full bg-sky-50 text-[#0D3B4C] border border-sky-200 text-xs font-bold">
+                  {providerLabel}
+                </span>
+              )}
+              {p.last_verified_at && (
+                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-[#B45309] border border-amber-200 text-xs font-bold flex items-center gap-1">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  موثق ومفحوص
+                </span>
+              )}
               <span className="text-xs font-mono font-bold text-slate-400">
                 كود: {p.code}
               </span>
@@ -202,7 +224,9 @@ export default async function PropertyDetailPage({
             {p.utilities_included !== null && (
               <span className="text-xs text-[#16803D] font-bold flex items-center gap-1 mt-1">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                {p.utilities_included ? "شامل المياه والغاز والكهرباء" : "الفواتير منفصلة"}
+                {p.utilities_included
+                  ? "شامل الفواتير (مياه وكهرباء وإنترنت)"
+                  : "الفواتير منفصلة (على الطلاب)"}
               </span>
             )}
           </div>
@@ -217,7 +241,7 @@ export default async function PropertyDetailPage({
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
           {/* Main 2 Columns */}
           <div className="lg:col-span-2 space-y-8">
-            {/* Quick Specs Bar (Stitch Design) */}
+            {/* Quick Specs Bar (only actual DB fields) */}
             <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-4 shadow-xs">
               <div className="text-right">
                 <span className="text-xs text-slate-500 block mb-1">نوع السكن</span>
@@ -227,27 +251,36 @@ export default async function PropertyDetailPage({
                 </span>
               </div>
 
-              <div className="text-right">
-                <span className="text-xs text-slate-500 block mb-1">المسافة للجامعة</span>
-                <span className="font-extrabold text-sm sm:text-base text-[#0D3B4C] flex items-center gap-1.5">
-                  <Footprints className="h-4 w-4 text-[#0F766E]" />
-                  {p.walking_minutes_to_university
-                    ? `${p.walking_minutes_to_university} د مشياً`
-                    : "قريب من الجامعة"}
-                </span>
-              </div>
+              {p.walking_minutes_to_university !== null &&
+                p.walking_minutes_to_university !== undefined && (
+                  <div className="text-right">
+                    <span className="text-xs text-slate-500 block mb-1">المسافة للجامعة</span>
+                    <span className="font-extrabold text-sm sm:text-base text-[#0D3B4C] flex items-center gap-1.5">
+                      <Footprints className="h-4 w-4 text-[#0F766E]" />
+                      {p.walking_minutes_to_university} د مشياً
+                    </span>
+                  </div>
+                )}
 
-              <div className="text-right">
-                <span className="text-xs text-slate-500 block mb-1">الطابق والمصعد</span>
-                <span className="font-extrabold text-sm sm:text-base text-[#0D3B4C] flex items-center gap-1.5">
-                  <ArrowUpDown className="h-4 w-4 text-[#0F766E]" />
-                  {p.floor !== null && p.floor !== undefined
-                    ? p.floor === 0
-                      ? "الدور الأرضي"
-                      : `الدور ${p.floor}`
-                    : "طابق مناسب"}
-                </span>
-              </div>
+              {p.floor !== null && p.floor !== undefined && (
+                <div className="text-right">
+                  <span className="text-xs text-slate-500 block mb-1">الدور</span>
+                  <span className="font-extrabold text-sm sm:text-base text-[#0D3B4C] flex items-center gap-1.5">
+                    <ArrowUpDown className="h-4 w-4 text-[#0F766E]" />
+                    {p.floor === 0 ? "الدور الأرضي" : `الدور ${p.floor}`}
+                  </span>
+                </div>
+              )}
+
+              {p.furnished !== null && p.furnished !== undefined && (
+                <div className="text-right">
+                  <span className="text-xs text-slate-500 block mb-1">حالة الفرش</span>
+                  <span className="font-extrabold text-sm sm:text-base text-[#0D3B4C] flex items-center gap-1.5">
+                    <CheckCircle2 className="h-4 w-4 text-[#0F766E]" />
+                    {p.furnished ? "مفروش" : "غير مفروش"}
+                  </span>
+                </div>
+              )}
 
               <div className="text-right">
                 <span className="text-xs text-slate-500 block mb-1">الأسرّة المتاحة</span>
@@ -258,16 +291,17 @@ export default async function PropertyDetailPage({
               </div>
             </div>
 
-            {/* Description Section */}
-            <section className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs text-right space-y-4">
-              <h2 className="font-black text-lg text-[#0D3B4C] pb-3 border-b border-slate-100">
-                وصف السكن والموقع
-              </h2>
-              <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
-                {p.description ||
-                  "سكن طلابي مميز ومفروش بالكامل، يقع في موقع حيوي وهادئ بالقرب من الجامعة والخدمات والمواصلات في العريش."}
-              </div>
-            </section>
+            {/* Description Section (only shown when present in DB) */}
+            {p.description && (
+              <section className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs text-right space-y-4">
+                <h2 className="font-black text-lg text-[#0D3B4C] pb-3 border-b border-slate-100">
+                  وصف السكن والموقع
+                </h2>
+                <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                  {p.description}
+                </div>
+              </section>
+            )}
 
             {/* Video Tour Section (if available) */}
             {p.youtube_video_url && (
@@ -301,45 +335,44 @@ export default async function PropertyDetailPage({
               </section>
             )}
 
-            {/* Housing Rules Section */}
-            <section className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs text-right space-y-4">
-              <h2 className="font-black text-lg text-[#0D3B4C] pb-3 border-b border-slate-100">
-                شروط وقواعد السكن
-              </h2>
-              <ul className="space-y-3 text-xs sm:text-sm text-slate-700">
-                <li className="flex items-start gap-2.5">
-                  <Check className="h-4 w-4 text-[#16803D] shrink-0 mt-0.5" />
-                  <span>السكن مخصص لطلاب وطالبات الجامعات فقط (يشترط إثبات القيد أو كارنيه الكلية).</span>
-                </li>
-                {p.deposit !== null && p.deposit !== undefined && (
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-[#16803D] shrink-0 mt-0.5" />
-                    <span>
-                      دفع تأمين {p.deposit > 0 ? `${formatPrice(p.deposit)} ج.م` : "بدون تأمين"} يُسترد عند تسليم الغرفة بحالتها الأصلية.
-                    </span>
-                  </li>
-                )}
-                {p.contract_months && (
-                  <li className="flex items-start gap-2.5">
-                    <Check className="h-4 w-4 text-[#16803D] shrink-0 mt-0.5" />
-                    <span>مدة العقد المتفق عليها: {p.contract_months} شهور دراسية.</span>
-                  </li>
-                )}
-                <li className="flex items-start gap-2.5">
-                  <Check className="h-4 w-4 text-[#16803D] shrink-0 mt-0.5" />
-                  <span>التزام الهدوء التام خلال فترات الامتحانات والدراسة، والحفاظ على نظافة المكان.</span>
-                </li>
-              </ul>
-            </section>
+            {/* Rental Terms Section (only rendered when backed by listing data) */}
+            {((p.deposit !== null && p.deposit !== undefined) ||
+              Boolean(p.contract_months)) && (
+              <section className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-xs text-right space-y-4">
+                <h2 className="font-black text-lg text-[#0D3B4C] pb-3 border-b border-slate-100">
+                  شروط الإيجار
+                </h2>
+                <ul className="space-y-3 text-xs sm:text-sm text-slate-700">
+                  {p.deposit !== null && p.deposit !== undefined && (
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-[#16803D] shrink-0 mt-0.5" />
+                      <span>
+                        {p.deposit > 0
+                          ? `دفع تأمين ${formatPrice(p.deposit)} ج.م يُسترد عند تسليم الغرفة بحالتها الأصلية.`
+                          : "بدون تأمين"}
+                      </span>
+                    </li>
+                  )}
+                  {p.contract_months && (
+                    <li className="flex items-start gap-2.5">
+                      <Check className="h-4 w-4 text-[#16803D] shrink-0 mt-0.5" />
+                      <span>مدة العقد المتفق عليها: {p.contract_months} شهور دراسية.</span>
+                    </li>
+                  )}
+                </ul>
+              </section>
+            )}
           </div>
 
           {/* Sticky Sidebar (Contact Box & Proximity) */}
           <div className="space-y-6">
             {/* Sticky Landlord Contact Box (Stitch Design) */}
             <div className="bg-white p-6 rounded-3xl border-2 border-[#0F766E]/40 shadow-md sticky top-28 space-y-5">
-              <div className="flex items-center justify-between pb-4 border-b border-slate-200">
+              <div className="flex items-center justify-between pb-4 border-b border-slate-200 gap-2">
                 <div>
-                  <span className="text-xs text-slate-500 block">سعر السرير / الشهر</span>
+                  <span className="text-xs text-slate-500 block">
+                    {getRentalTypePriceLabel(p.rental_type)}
+                  </span>
                   <div className="flex items-baseline gap-1">
                     <span className="text-3xl font-black text-[#0D3B4C]">
                       {formatPrice(p.price)}
@@ -347,24 +380,30 @@ export default async function PropertyDetailPage({
                     <span className="text-xs font-bold text-slate-500">ج.م</span>
                   </div>
                 </div>
-                <span className="px-3 py-1 rounded-full bg-[#0F766E]/15 text-[#0F766E] text-xs font-bold">
-                  بدون وسيط أو عمولة
+                <span className="px-3 py-1 rounded-full bg-[#0F766E]/15 text-[#0F766E] text-xs font-bold shrink-0">
+                  مجاني للطلاب
                 </span>
               </div>
 
-              {/* Landlord Profile Snippet */}
+              {/* Platform Admin Contact Info */}
               <div className="flex items-center gap-3.5 p-3 rounded-2xl bg-slate-50 border border-slate-200/60">
-                <div className="w-12 h-12 rounded-full bg-[#0D3B4C] text-white flex items-center justify-center font-bold text-base">
+                <div className="w-12 h-12 rounded-full bg-[#0D3B4C] text-white flex items-center justify-center font-bold text-base shrink-0">
                   س.ع
                 </div>
                 <div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <h4 className="font-extrabold text-sm text-[#0D3B4C]">
-                      صاحب السكن المعتمد
+                      إدارة سكن طلاب العريش
                     </h4>
-                    <ShieldCheck className="h-4 w-4 text-[#D97706]" />
+                    {p.last_verified_at && (
+                      <ShieldCheck className="h-4 w-4 text-[#D97706]" />
+                    )}
                   </div>
-                  <p className="text-xs text-slate-500">استجابة سريعة عبر الواتساب</p>
+                  <p className="text-xs text-slate-500">
+                    {providerLabel
+                      ? `مقدم السكن: ${providerLabel}`
+                      : "تنسيق المعاينة والحجز عبر واتساب المنصة"}
+                  </p>
                 </div>
               </div>
 
@@ -382,7 +421,7 @@ export default async function PropertyDetailPage({
                   className="w-full py-3.5 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white flex items-center justify-center gap-2 text-sm font-extrabold shadow-sm transition-all cursor-pointer"
                 >
                   <MessageSquare className="h-5 w-5" />
-                  <span>تواصل فوري عبر واتساب</span>
+                  <span>تواصل عبر واتساب المنصة</span>
                 </WhatsAppBookingButton>
 
                 {p.maps_url && (
@@ -400,33 +439,30 @@ export default async function PropertyDetailPage({
 
               <div className="pt-3 border-t border-slate-100 text-center">
                 <p className="text-xs text-slate-500 flex items-center justify-center gap-1.5 font-medium">
-                  <ShieldCheck className="h-4 w-4 text-[#16803D]" />
-                  تواصل آمن ومباشر مع صاحب العقار بدون وسيط
+                  <ShieldCheck className="h-4 w-4 text-[#16803D] shrink-0" />
+                  التواصل يتم مع إدارة المنصة لتأكيد التوفر وتنسيق المعاينة بدون أي رسوم على الطالب
                 </p>
               </div>
             </div>
 
-            {/* Campus Proximity Card (Stitch Design) */}
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs text-right space-y-3">
-              <h4 className="font-extrabold text-sm text-[#0D3B4C] flex items-center gap-2">
-                <Footprints className="h-4 w-4 text-[#0F766E]" />
-                المسافة للجامعة والمواصلات
-              </h4>
-              <div className="space-y-2 text-xs">
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50">
-                  <span className="text-slate-700">{campusTitle}</span>
-                  <span className="font-bold text-[#0F766E]">
-                    {p.walking_minutes_to_university
-                      ? `${p.walking_minutes_to_university} دقائق مشياً`
-                      : "قريب جداً"}
-                  </span>
+            {/* Campus Proximity Card (only shown when walking minutes are set) */}
+            {p.walking_minutes_to_university !== null &&
+              p.walking_minutes_to_university !== undefined && (
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs text-right space-y-3">
+                  <h4 className="font-extrabold text-sm text-[#0D3B4C] flex items-center gap-2">
+                    <Footprints className="h-4 w-4 text-[#0F766E]" />
+                    المسافة للجامعة
+                  </h4>
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50">
+                      <span className="text-slate-700">{campusTitle}</span>
+                      <span className="font-bold text-[#0F766E]">
+                        {p.walking_minutes_to_university} دقائق مشياً
+                      </span>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50">
-                  <span className="text-slate-700">موقف سرفيس ومواصلات</span>
-                  <span className="font-bold text-[#0F766E]">2 دقيقة مشياً</span>
-                </div>
-              </div>
-            </div>
+              )}
           </div>
         </div>
       </div>

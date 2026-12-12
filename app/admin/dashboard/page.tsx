@@ -22,6 +22,8 @@ import {
   getAreaLabel,
   getGenderLabel,
   getWhatsAppNumber,
+  getCardThumbnailUrl,
+  isPrecompressedWebp,
 } from "@/lib/utils";
 import { getAllProperties } from "@/lib/properties-store";
 import { createClient } from "@/lib/supabase/server";
@@ -42,41 +44,29 @@ export default async function AdminDashboardPage() {
   const sinaiPercent = totalListings > 0 ? Math.round((sinaiCount / totalListings) * 100) : 0;
   const arishPercent = totalListings > 0 ? Math.round((arishCount / totalListings) * 100) : 0;
 
-  // Compute WhatsApp clicks via grouped query on property_clicks
+  // Compute WhatsApp clicks via SQL-aggregated RPC (avoids 1000-row PostgREST cap)
   const supabase = await createClient();
   let totalClicks = 0;
   const clicksMap = new Map<string, number>();
 
   try {
-    const { data: clicksData } = await supabase
-      .from("property_clicks")
-      .select("property_id");
+    const { data: clicksData, error: clicksErr } = await supabase.rpc(
+      "get_property_click_counts"
+    );
 
-    if (clicksData && clicksData.length > 0) {
-      totalClicks = clicksData.length;
-      for (const row of clicksData) {
+    if (clicksErr) {
+      console.warn("Could not fetch aggregated property_clicks:", clicksErr);
+    } else if (Array.isArray(clicksData) && clicksData.length > 0) {
+      for (const row of clicksData as { property_id: string; click_count: number | string }[]) {
         if (row.property_id) {
-          clicksMap.set(
-            row.property_id,
-            (clicksMap.get(row.property_id) || 0) + 1
-          );
+          const count = Number(row.click_count) || 0;
+          totalClicks += count;
+          clicksMap.set(row.property_id, count);
         }
       }
     }
   } catch (clicksErr) {
     console.warn("Could not fetch property_clicks analytics:", clicksErr);
-  }
-
-  // Check pending submissions count
-  let pendingSubmissionsCount = 0;
-  try {
-    const { count } = await supabase
-      .from("submissions")
-      .select("*", { count: "exact", head: true })
-      .eq("status", "pending");
-    pendingSubmissionsCount = count || 0;
-  } catch {
-    // Graceful fallback
   }
 
   const adminWhatsApp = getWhatsAppNumber();
@@ -101,20 +91,22 @@ export default async function AdminDashboardPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <a
-            href={`https://wa.me/${adminWhatsApp}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-whatsapp/15 text-whatsapp hover:bg-whatsapp/25 border border-whatsapp/30 font-bold text-sm transition-colors shadow-xs"
-          >
-            <MessageSquare className="h-4 w-4" />
-            <span>واتساب طلبات السكن</span>
-            {pendingSubmissionsCount > 0 && (
-              <span className="bg-whatsapp text-white text-[11px] font-bold px-1.5 py-0.5 rounded-full">
-                {pendingSubmissionsCount}
-              </span>
-            )}
-          </a>
+          {adminWhatsApp ? (
+            <a
+              href={`https://wa.me/${adminWhatsApp}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-whatsapp/15 text-whatsapp hover:bg-whatsapp/25 border border-whatsapp/30 font-bold text-sm transition-colors shadow-xs"
+            >
+              <MessageSquare className="h-4 w-4" />
+              <span>واتساب طلبات السكن</span>
+            </a>
+          ) : (
+            <span className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 font-bold text-xs">
+              <MessageSquare className="h-4 w-4" />
+              <span>رقم واتساب الإدارة غير مضبوط</span>
+            </span>
+          )}
           <Link href="/admin/dashboard/new">
             <Button
               size="default"
@@ -184,30 +176,20 @@ export default async function AdminDashboardPage() {
           </div>
         </div>
 
-        {/* WhatsApp Bookings / Submissions */}
+        {/* WhatsApp Clicks Analytics */}
         <div className="bg-white p-6 rounded-2xl border-2 border-whatsapp/40 shadow-2xs flex items-center justify-between">
           <div className="text-right">
             <span className="text-xs text-light-on-surface/60 font-medium block mb-1">
-              نقرات حجز واتساب وطلبات الملاك
+              إجمالي نقرات حجز واتساب
             </span>
             <h3 className="font-headline text-2xl sm:text-3xl font-black text-whatsapp">
               {totalClicks} <span className="text-base font-bold text-emerald-950">نقرة</span>
             </h3>
             <div className="flex items-center gap-2 mt-1">
-              {pendingSubmissionsCount > 0 ? (
-                <Link
-                  href="/admin/dashboard/submissions"
-                  className="text-xs text-amber-900 font-bold hover:underline inline-flex items-center gap-1"
-                >
-                  <span className="w-2 h-2 rounded-full bg-amber-600 animate-pulse"></span>
-                  {pendingSubmissionsCount} طلبات ملاك جديدة
-                </Link>
-              ) : (
-                <span className="text-xs text-emerald-800 font-medium inline-flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                  نشاط الحجز مستقر
-                </span>
-              )}
+              <span className="text-xs text-emerald-800 font-medium inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
+                مجمّع من قاعدة البيانات
+              </span>
             </div>
           </div>
           <div className="w-12 h-12 rounded-xl bg-whatsapp/15 text-whatsapp flex items-center justify-center shrink-0">
@@ -233,13 +215,6 @@ export default async function AdminDashboardPage() {
         </span>
         <div className="mr-auto hidden sm:flex items-center gap-2 text-stone-500 font-normal">
           <span>إجمالي الوحدات: {totalListings}</span>
-          <span>•</span>
-          <Link
-            href="/admin/dashboard/submissions"
-            className="text-light-secondary hover:underline font-bold"
-          >
-            سجل المراجعة ({pendingSubmissionsCount})
-          </Link>
         </div>
       </div>
 
@@ -335,7 +310,7 @@ export default async function AdminDashboardPage() {
                   const imageUrl =
                     property.images && property.images.length > 0
                       ? property.images[0]
-                      : "https://images.unsplash.com/photo-1555854877-bab0e564b8d5?auto=format&fit=crop&w=400&q=80";
+                      : null;
 
                   return (
                     <tr
@@ -345,14 +320,20 @@ export default async function AdminDashboardPage() {
                       {/* Property Title & Image */}
                       <td className="py-3.5 px-4 font-medium text-light-primary">
                         <div className="flex items-center gap-3">
-                          <div className="relative w-12 h-10 rounded-lg overflow-hidden bg-light-surface-subtle border border-light-outline shrink-0">
-                            <Image
-                              src={imageUrl}
-                              alt={property.title}
-                              fill
-                              className="object-cover"
-                              sizes="48px"
-                            />
+                          <div className="relative w-12 h-10 rounded-lg overflow-hidden bg-light-surface-subtle border border-light-outline shrink-0 flex items-center justify-center">
+                            {imageUrl ? (
+                              <Image
+                                src={getCardThumbnailUrl(imageUrl)}
+                                alt={property.title}
+                                fill
+                                loading="lazy"
+                                unoptimized={isPrecompressedWebp(imageUrl)}
+                                className="object-cover"
+                                sizes="48px"
+                              />
+                            ) : (
+                              <Building2 className="h-4 w-4 text-slate-400" />
+                            )}
                           </div>
                           <div className="max-w-[200px] truncate">
                             <Link

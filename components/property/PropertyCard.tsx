@@ -7,12 +7,17 @@ import {
   MessageSquare,
   Wifi,
   Snowflake,
+  Building2,
 } from "lucide-react";
 import {
   formatPrice,
   getAreaLabel,
   getRentalTypePriceLabel,
   getRentalTypeLabel,
+  getWhatsAppNumber,
+  getProviderTypeLabel,
+  getCardThumbnailUrl,
+  isPrecompressedWebp,
 } from "@/lib/utils";
 import WhatsAppBookingButton from "./WhatsAppBookingButton";
 
@@ -42,6 +47,7 @@ export interface Property {
   contract_months?: number | null;
   students_per_room?: number | null;
   last_verified_at?: string | null;
+  provider_type?: string | null;
   owner_phone?: string | null;
   whatsapp_clicks?: number;
   created_at: string;
@@ -52,12 +58,13 @@ interface PropertyCardProps {
 }
 
 export default function PropertyCard({ property }: PropertyCardProps) {
-  const thumbnail =
+  const rawThumbnail =
     property.images && property.images.length > 0 ? property.images[0] : null;
+  const thumbnail = rawThumbnail ? getCardThumbnailUrl(rawThumbnail) : null;
 
   const isFemale = property.gender === "female";
-  const whatsappNumber =
-    process.env.NEXT_PUBLIC_ADMIN_WHATSAPP_NUMBER?.trim() || "201012345678";
+  const whatsappNumber = getWhatsAppNumber();
+  const providerLabel = getProviderTypeLabel(property.provider_type);
 
   const campusTitle =
     property.area === "al_masaeed"
@@ -75,12 +82,14 @@ export default function PropertyCard({ property }: PropertyCardProps) {
     >
       {/* 1. Photo with Badges & Price Overlay */}
       <div className="relative h-52 sm:h-56 w-full bg-slate-100 overflow-hidden">
-        <Link href={`/property/${property.id}`} className="block w-full h-full">
+        <Link href={`/property/${property.id}`} className="relative block w-full h-full">
           {thumbnail ? (
             <Image
               src={thumbnail}
               alt={property.title}
               fill
+              loading="lazy"
+              unoptimized={isPrecompressedWebp(thumbnail)}
               className="object-cover group-hover:scale-105 transition-transform duration-300"
               sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
             />
@@ -96,11 +105,7 @@ export default function PropertyCard({ property }: PropertyCardProps) {
           <span className="bg-[#0D3B4C] text-white px-2.5 py-1 rounded-full text-xs font-bold shadow-xs">
             {campusTitle}
           </span>
-          {property.last_verified_at ? (
-            <span className="bg-[#D97706] text-white px-2 py-0.5 rounded-full text-[11px] font-bold shadow-xs flex items-center gap-1">
-              <CheckCircle2 className="h-3 w-3" /> موثق ومفحوص
-            </span>
-          ) : (
+          <div className="flex flex-wrap gap-1">
             <span
               className={`px-2 py-0.5 rounded-full text-[11px] font-bold shadow-xs ${
                 isFemale
@@ -109,6 +114,17 @@ export default function PropertyCard({ property }: PropertyCardProps) {
               }`}
             >
               {isFemale ? "سكن طالبات" : "سكن شباب"}
+            </span>
+            {property.last_verified_at && (
+              <span className="bg-[#D97706] text-white px-2 py-0.5 rounded-full text-[11px] font-bold shadow-xs flex items-center gap-1">
+                <CheckCircle2 className="h-3 w-3" /> موثق ومفحوص
+              </span>
+            )}
+          </div>
+          {providerLabel && (
+            <span className="bg-white/95 text-[#0D3B4C] px-2 py-0.5 rounded-full text-[11px] font-bold shadow-xs flex items-center gap-1">
+              <Building2 className="h-3 w-3 text-[#0F766E]" />
+              {providerLabel}
             </span>
           )}
         </div>
@@ -149,23 +165,29 @@ export default function PropertyCard({ property }: PropertyCardProps) {
           {/* Snippet / Description */}
           <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
             {property.description ||
-              `${getRentalTypeLabel(property.rental_type)} ${
-                property.rooms_count ? `• ${property.rooms_count} غرف` : ""
+              `${getRentalTypeLabel(property.rental_type)}${
+                property.rooms_count ? ` • ${property.rooms_count} غرف` : ""
               } • متاح ${property.available_beds} من ${property.total_beds} أسرّة`}
           </p>
         </div>
 
         {/* 3. Amenities and CTAs */}
         <div>
-          {/* Amenities icons row */}
-          <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600 mb-4">
-            <span className="inline-flex items-center gap-1">
-              <Wifi className="h-3.5 w-3.5 text-[#0F766E]" /> واي فاي
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Snowflake className="h-3.5 w-3.5 text-[#0F766E]" /> تكييف
-            </span>
-            <span className="inline-flex items-center gap-1">
+          {/* Real amenities (only when listed) + available beds */}
+          <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-600 mb-4 flex-wrap">
+            <div className="flex items-center gap-3">
+              {property.amenities?.includes("واي فاي") && (
+                <span className="inline-flex items-center gap-1">
+                  <Wifi className="h-3.5 w-3.5 text-[#0F766E]" /> واي فاي
+                </span>
+              )}
+              {property.amenities?.includes("تكييف") && (
+                <span className="inline-flex items-center gap-1">
+                  <Snowflake className="h-3.5 w-3.5 text-[#0F766E]" /> تكييف
+                </span>
+              )}
+            </div>
+            <span className="inline-flex items-center gap-1 mr-auto">
               <Bed className="h-3.5 w-3.5 text-[#0F766E]" />{" "}
               {property.available_beds > 0
                 ? `${property.available_beds} سرير شاغر`

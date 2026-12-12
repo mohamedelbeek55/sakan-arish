@@ -1,7 +1,7 @@
 import { MetadataRoute } from "next";
-import { createClient } from "@supabase/supabase-js";
+import { createPublicClient } from "@/lib/supabase/server";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 3600;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const baseUrl =
@@ -9,13 +9,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   let properties: { id: string; created_at: string }[] = [];
   try {
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const supabaseAnonKey =
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-
-    if (supabaseUrl && supabaseAnonKey) {
-      const supabase = createClient(supabaseUrl, supabaseAnonKey);
+    if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+      const supabase = createPublicClient();
       const { data } = await supabase
         .from("properties")
         .select("id, created_at");

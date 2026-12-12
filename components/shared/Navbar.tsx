@@ -6,14 +6,13 @@ import {
   Menu,
   X,
   LogOut,
-  Inbox,
   Plus,
   Home,
   ExternalLink,
   MapPin,
   CheckCircle2,
 } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 
@@ -21,25 +20,9 @@ export default function Navbar() {
   const router = useRouter();
   const pathname = usePathname();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [pendingCount, setPendingCount] = useState<number>(0);
 
   const isAdminRoute = pathname?.startsWith("/admin");
   const isLoginPage = pathname === "/admin/login";
-
-  useEffect(() => {
-    if (isAdminRoute) {
-      const supabase = createClient();
-      supabase
-        .from("submissions")
-        .select("*", { count: "exact", head: true })
-        .eq("status", "pending")
-        .then(({ count }) => {
-          if (typeof count === "number") {
-            setPendingCount(count);
-          }
-        });
-    }
-  }, [isAdminRoute]);
 
   const handleLogout = async () => {
     const supabase = createClient();
@@ -120,26 +103,6 @@ export default function Navbar() {
                 </Button>
               </Link>
 
-              <Link href="/admin/dashboard/submissions">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className={`relative text-xs font-bold rounded-xl h-9.5 px-3.5 gap-1.5 transition-colors ${
-                    pathname?.startsWith("/admin/dashboard/submissions")
-                      ? "bg-[#0D3B4C] text-white shadow-xs"
-                      : "text-slate-600 hover:text-[#0D3B4C] hover:bg-slate-100"
-                  }`}
-                >
-                  <Inbox className="h-4 w-4" />
-                  طلبات أصحاب الشقق
-                  {pendingCount > 0 && (
-                    <span className="flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-[#B45309] px-1.5 text-[10px] font-black text-white">
-                      {pendingCount}
-                    </span>
-                  )}
-                </Button>
-              </Link>
-
               <Link href="/admin/dashboard/new">
                 <Button
                   size="sm"
@@ -201,24 +164,6 @@ export default function Navbar() {
             </Link>
 
             <Link
-              href="/admin/dashboard/submissions"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              <Button
-                variant="ghost"
-                className="w-full justify-start text-xs font-bold text-slate-800 rounded-xl h-10 gap-2"
-              >
-                <Inbox className="h-4 w-4 text-[#0D3B4C]" />
-                طلبات أصحاب الشقق
-                {pendingCount > 0 && (
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#B45309] px-1.5 text-[10px] font-bold text-white">
-                    {pendingCount}
-                  </span>
-                )}
-              </Button>
-            </Link>
-
-            <Link
               href="/admin/dashboard/new"
               onClick={() => setMobileMenuOpen(false)}
             >
@@ -267,7 +212,7 @@ export default function Navbar() {
         <div className="max-w-7xl mx-auto flex items-center justify-center">
           <span className="inline-flex items-center gap-2 font-medium">
             <CheckCircle2 className="h-4 w-4 text-[#D97706]" />
-            جميع العقارات المعروضة مفحوصة وموثقة لطلاب وطالبات الجامعات في العريش
+            سكنات طلابية في المساعيد والضاحية — مجاني تماماً للطلاب والتواصل عبر إدارة المنصة
           </span>
         </div>
       </aside>

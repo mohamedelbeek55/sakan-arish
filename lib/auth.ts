@@ -19,11 +19,6 @@ export function getAdminEmails(): string[] {
     .filter(Boolean);
 }
 
-export function getAdminEmail(): string {
-  const emails = getAdminEmails();
-  return emails[0] || "";
-}
-
 export async function verifyAdmin(): Promise<AuthResult> {
   const supabase = await createClient();
   const {
@@ -42,21 +37,22 @@ export async function verifyAdmin(): Promise<AuthResult> {
   const adminEmails = getAdminEmails();
   const userEmail = user.email?.trim().toLowerCase();
 
-  // If ADMIN_EMAIL is configured, verify that the authenticated user's email is in the allowed list
-  if (adminEmails.length > 0) {
-    if (!userEmail || !adminEmails.includes(userEmail)) {
-      return {
-        success: false,
-        error: `غير مصرح لك بالوصول. الحساب (${userEmail || "مجهول"}) غير مسجل في قائمة المشرفين المعتمدين.`,
-        code: "FORBIDDEN",
-      };
-    }
-  } else {
-    // If ADMIN_EMAIL is not configured in Vercel, allow the authenticated Supabase user
-    console.warn(
-      "ADMIN_EMAIL is not configured in environment variables; allowing authenticated Supabase user:",
-      userEmail
-    );
+  // Fail closed when ADMIN_EMAIL is missing or empty
+  if (adminEmails.length === 0) {
+    console.error("ADMIN_EMAIL is not configured in environment variables; denying admin access.");
+    return {
+      success: false,
+      error: "إعدادات المشرف غير مكتملة. يرجى ضبط ADMIN_EMAIL في متغيرات البيئة.",
+      code: "CONFIG_ERROR",
+    };
+  }
+
+  if (!userEmail || !adminEmails.includes(userEmail)) {
+    return {
+      success: false,
+      error: `غير مصرح لك بالوصول. الحساب (${userEmail || "مجهول"}) غير مسجل في قائمة المشرفين المعتمدين.`,
+      code: "FORBIDDEN",
+    };
   }
 
   return { success: true, user };

@@ -40,6 +40,8 @@ import {
   derivePropertyStatus,
   getStatusLabel,
   getStatusStyles,
+  getCardThumbnailUrl,
+  isPrecompressedWebp,
 } from "@/lib/utils";
 import type { Property } from "@/components/property/PropertyCard";
 import { savePropertyAction } from "@/app/actions/property";
@@ -78,6 +80,7 @@ const propertySchema = z
     deposit: z.number().min(0).optional().nullable(),
     contract_months: z.number().int().min(1).max(36).optional().nullable(),
     students_per_room: z.number().int().min(1).max(10).optional().nullable(),
+    provider_type: z.enum(["owner", "broker"]).optional().nullable(),
     owner_phone: z.string().optional().or(z.literal("")),
   })
   .refine((data) => data.available_beds <= data.total_beds, {
@@ -91,25 +94,28 @@ interface PropertyFormProps {
   property?: Property;
 }
 
-// Client-side image compression: downscale to max 1600px & export as WebP (~150KB-300KB)
-async function compressImage(file: File): Promise<Blob> {
+// Client-side image compression: downscale to maxDim & export as WebP
+async function compressImage(
+  file: File,
+  maxDim = 1280,
+  quality = 0.8
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new window.Image();
     const url = URL.createObjectURL(file);
 
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const MAX_DIM = 1600;
       let width = img.width;
       let height = img.height;
 
-      if (width > MAX_DIM || height > MAX_DIM) {
+      if (width > maxDim || height > maxDim) {
         if (width > height) {
-          height = Math.round((height * MAX_DIM) / width);
-          width = MAX_DIM;
+          height = Math.round((height * maxDim) / width);
+          width = maxDim;
         } else {
-          width = Math.round((width * MAX_DIM) / height);
-          height = MAX_DIM;
+          width = Math.round((width * maxDim) / height);
+          height = maxDim;
         }
       }
 
@@ -132,7 +138,7 @@ async function compressImage(file: File): Promise<Blob> {
           }
         },
         "image/webp",
-        0.82
+        quality
       );
     };
 
@@ -194,6 +200,10 @@ export default function PropertyForm({ property }: PropertyFormProps) {
       deposit: property?.deposit ?? null,
       contract_months: property?.contract_months ?? null,
       students_per_room: property?.students_per_room ?? null,
+      provider_type:
+        property?.provider_type === "owner" || property?.provider_type === "broker"
+          ? property.provider_type
+          : null,
       owner_phone: property?.owner_phone || "",
     },
   });
@@ -205,6 +215,7 @@ export default function PropertyForm({ property }: PropertyFormProps) {
   const watchedTotalBeds = watch("total_beds") ?? 1;
   const watchedFurnished = watch("furnished");
   const watchedUtilities = watch("utilities_included");
+  const watchedProviderType = watch("provider_type");
 
   // Automatically derive property status based on available_beds, total_beds, and rental_type
   const derivedStatus = derivePropertyStatus(
@@ -256,9 +267,13 @@ export default function PropertyForm({ property }: PropertyFormProps) {
       }
 
       try {
-        const compressedBlob = await compressImage(file);
-        const fileName = `${Date.now()}-${Math.random().toString(36).substring(2)}.webp`;
-        const filePath = `properties/${fileName}`;
+        const [compressedBlob, thumbBlob] = await Promise.all([
+          compressImage(file, 1280, 0.8),
+          compressImage(file, 480, 0.75),
+        ]);
+        const baseName = `${Date.now()}-${Math.random().toString(36).substring(2)}`;
+        const filePath = `properties/${baseName}.webp`;
+        const thumbPath = `properties/${baseName}_thumb.webp`;
 
         const { error: uploadErr } = await supabase.storage
           .from("property-images")
@@ -273,10 +288,20 @@ export default function PropertyForm({ property }: PropertyFormProps) {
             `فشل رفع الصورة إلى Supabase: ${uploadErr.message}. تأكد من تفعيل صلاحيات التخزين.`
           );
         } else {
+          // Upload small 480px card/gallery thumbnail in parallel-safe best-effort
+          const { error: thumbErr } = await supabase.storage
+            .from("property-images")
+            .upload(thumbPath, thumbBlob, {
+              contentType: "image/webp",
+              cacheControl: "31536000",
+              upsert: false,
+            });
+
           const {
             data: { publicUrl },
           } = supabase.storage.from("property-images").getPublicUrl(filePath);
-          newImages.push(publicUrl);
+
+          newImages.push(thumbErr ? publicUrl : `${publicUrl}?thumb=1`);
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "حدث خطأ أثناء معالجة الصورة";
@@ -327,6 +352,7 @@ export default function PropertyForm({ property }: PropertyFormProps) {
         youtube_video_url: cleanVideoUrl,
         maps_url: cleanMapsUrl,
         description: data.description || null,
+        provider_type: data.provider_type ?? null,
         owner_phone: data.owner_phone?.trim() || null,
         last_verified_at: isVerified
           ? property?.last_verified_at || new Date().toISOString()
@@ -753,17 +779,49 @@ export default function PropertyForm({ property }: PropertyFormProps) {
         </div>
       </section>
 
-      {/* Landlord Contact & Private Admin Settings (Stitch Screen 8) */}
+      {/* Provider Contact & Private Admin Settings */}
       <section className="bg-white p-6 sm:p-8 rounded-2xl border border-light-outline/70 shadow-2xs space-y-5">
         <h2 className="font-headline text-base sm:text-lg text-light-primary font-bold pb-3 border-b border-light-outline/60 flex items-center gap-2">
           <Phone className="h-5 w-5 text-whatsapp" />
-          بيانات المالك وقناة الواتساب المباشرة
+          بيانات مقدم السكن وإعدادات الإدارة
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
           <div className="space-y-1.5">
+            <Label className="text-xs font-bold text-light-primary">
+              صفة مقدم السكن (مالك / وسيط)
+            </Label>
+            <Select
+              value={
+                watchedProviderType === "owner" || watchedProviderType === "broker"
+                  ? watchedProviderType
+                  : "unspecified"
+              }
+              onValueChange={(val) => {
+                setValue(
+                  "provider_type",
+                  val === "owner" || val === "broker" ? val : null,
+                  { shouldDirty: true }
+                );
+              }}
+            >
+              <SelectTrigger className="rounded-xl border-light-outline bg-light-surface-subtle/50 text-light-primary h-11 text-xs">
+                <SelectValue placeholder="اختر صفة مقدم السكن" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="unspecified">غير محدد</SelectItem>
+                <SelectItem value="owner">من المالك مباشرة</SelectItem>
+                <SelectItem value="broker">عبر وسيط عقاري</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-[11px] text-light-on-surface/60">
+              يظهر بوضوح للطلاب في بطاقة السكن وصفحة التفاصيل
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
             <Label htmlFor="owner_phone" className="text-xs font-bold text-light-primary">
-              رقم واتساب المالك للتواصل المباشر
+              رقم واتساب مقدم السكن (سري للإدارة)
             </Label>
             <Input
               id="owner_phone"
@@ -773,11 +831,11 @@ export default function PropertyForm({ property }: PropertyFormProps) {
               {...register("owner_phone")}
             />
             <p className="text-[11px] text-light-on-surface/60">
-              يُحفظ بأمان في جدول البيانات الإدارية المحمية ويستخدم للتواصل مع المالك
+              يُحفظ بأمان في جدول البيانات الإدارية المحمية ولا يظهر للطلاب
             </p>
           </div>
 
-          <div className="flex flex-col justify-center pt-2">
+          <div className="flex flex-col justify-center pt-2 sm:col-span-2">
             <label className="flex items-center gap-2.5 p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 cursor-pointer text-xs font-bold text-emerald-950">
               <Checkbox
                 checked={isVerified}
@@ -850,9 +908,11 @@ export default function PropertyForm({ property }: PropertyFormProps) {
               className="relative aspect-[4/3] rounded-xl overflow-hidden border border-light-outline bg-light-surface-subtle group shadow-2xs"
             >
               <Image
-                src={img}
+                src={getCardThumbnailUrl(img)}
                 alt={`صورة السكن ${index + 1}`}
                 fill
+                loading="lazy"
+                unoptimized={isPrecompressedWebp(img)}
                 className="object-cover"
                 sizes="(max-width: 640px) 50vw, 25vw"
               />

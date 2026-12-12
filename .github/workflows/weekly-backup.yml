@@ -1,0 +1,94 @@
+name: Weekly Encrypted Backup
+
+on:
+  schedule:
+    # Every Sunday at 03:00 UTC (05:00 Cairo)
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse running on a public repository
+        if: github.event.repository.private != true
+        run: |
+          echo "::error::Refusing to run backup in a public repository. Move this workflow to a private repository so backup artifacts and logs stay private."
+          exit 1
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Supabase JS for storage backup
+        run: npm ci --ignore-scripts
+
+      - name: Install matching PostgreSQL client (pg_dump) and gpg
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client gnupg curl ca-certificates lsb-release
+          # Detect Supabase Postgres major version and install matching pg_dump from PGDG
+          SERVER_VER_NUM=$(psql "$SUPABASE_DB_URL" -Atc "SHOW server_version_num;")
+          PG_MAJOR=$((SERVER_VER_NUM / 10000))
+          echo "Detected Supabase Postgres major version: $PG_MAJOR (server_version_num=$SERVER_VER_NUM)"
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y "postgresql-client-${PG_MAJOR}"
+          echo "/usr/lib/postgresql/${PG_MAJOR}/bin" >> "$GITHUB_PATH"
+          "/usr/lib/postgresql/${PG_MAJOR}/bin/pg_dump" --version
+
+      - name: Dump database and download storage images
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_STORAGE_DIR: backup-tmp/property-images
+        run: |
+          set -euo pipefail
+          mkdir -p backup-tmp
+          pg_dump "$SUPABASE_DB_URL" \
+            --format=custom \
+            --no-owner \
+            --no-privileges \
+            --schema=public \
+            --file=backup-tmp/db.dump
+          node scripts/backup-storage.mjs
+
+      - name: Compress and encrypt backup with AES-256
+        env:
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          STAMP=$(date -u +%Y%m%d-%H%M%S)
+          ARCHIVE="sakan-arish-backup-${STAMP}.tar.gz"
+          tar -czf "$ARCHIVE" -C backup-tmp .
+          printf '%s' "$BACKUP_ENCRYPTION_PASSPHRASE" | gpg \
+            --batch \
+            --yes \
+            --passphrase-fd 0 \
+            --symmetric \
+            --cipher-algo AES256 \
+            --output "${ARCHIVE}.gpg" \
+            "$ARCHIVE"
+          rm -rf backup-tmp "$ARCHIVE"
+          echo "ENCRYPTED_BACKUP=${ARCHIVE}.gpg" >> "$GITHUB_ENV"
+
+      - name: Upload encrypted backup as private workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ENCRYPTED_BACKUP }}
+          path: ${{ env.ENCRYPTED_BACKUP }}
+          retention-days: 90
