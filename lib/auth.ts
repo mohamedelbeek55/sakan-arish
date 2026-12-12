@@ -10,29 +10,16 @@ export type AuthResult =
       code: "UNAUTHENTICATED" | "FORBIDDEN" | "CONFIG_ERROR";
     };
 
-export function getAdminEmail(): string {
-  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  if (!adminEmail) {
-    throw new Error(
-      "ADMIN_EMAIL environment variable is missing. Please set it in your environment variables."
-    );
-  }
-  return adminEmail;
+export function getAdminEmails(): string[] {
+  const raw = process.env.ADMIN_EMAIL?.trim() || "";
+  if (!raw) return [];
+  return raw
+    .split(/[,\s;]+/)
+    .map((e) => e.replace(/['"]/g, "").trim().toLowerCase())
+    .filter(Boolean);
 }
 
 export async function verifyAdmin(): Promise<AuthResult> {
-  let adminEmail: string;
-  try {
-    adminEmail = getAdminEmail();
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "ADMIN_EMAIL is not configured.";
-    return {
-      success: false,
-      error: message,
-      code: "CONFIG_ERROR",
-    };
-  }
-
   const supabase = await createClient();
   const {
     data: { user },
@@ -47,11 +34,23 @@ export async function verifyAdmin(): Promise<AuthResult> {
     };
   }
 
+  const adminEmails = getAdminEmails();
   const userEmail = user.email?.trim().toLowerCase();
-  if (userEmail !== adminEmail) {
+
+  // Fail closed when ADMIN_EMAIL is missing or empty
+  if (adminEmails.length === 0) {
+    console.error("ADMIN_EMAIL is not configured in environment variables; denying admin access.");
     return {
       success: false,
-      error: "غير مصرح لك بالوصول. هذا الحساب لا يمتلك صلاحيات المشرف.",
+      error: "إعدادات المشرف غير مكتملة. يرجى ضبط ADMIN_EMAIL في متغيرات البيئة.",
+      code: "CONFIG_ERROR",
+    };
+  }
+
+  if (!userEmail || !adminEmails.includes(userEmail)) {
+    return {
+      success: false,
+      error: `غير مصرح لك بالوصول. الحساب (${userEmail || "مجهول"}) غير مسجل في قائمة المشرفين المعتمدين.`,
       code: "FORBIDDEN",
     };
   }
@@ -64,7 +63,7 @@ export async function requireAdmin(options?: {
 }): Promise<AuthResult> {
   const result = await verifyAdmin();
   if (!result.success && options?.redirectOnFail !== false) {
-    redirect("/admin/login");
+    redirect(`/admin/login?error=${result.code.toLowerCase()}`);
   }
   return result;
 }

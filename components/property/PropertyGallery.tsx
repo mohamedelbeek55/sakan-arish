@@ -2,7 +2,7 @@
 
 import { useState, useRef } from "react";
 import Image from "next/image";
-import { cn } from "@/lib/utils";
+import { cn, getCardThumbnailUrl, isPrecompressedWebp } from "@/lib/utils";
 import { ChevronLeft, ChevronRight, X, Maximize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -73,6 +73,7 @@ export default function PropertyGallery({ images, title }: PropertyGalleryProps)
             src={images[selectedIndex]}
             alt={`${title} - صورة ${selectedIndex + 1}`}
             fill
+            unoptimized={isPrecompressedWebp(images[selectedIndex])}
             className="object-cover transition-transform duration-300 group-hover:scale-105"
             sizes="(max-width: 768px) 100vw, 60vw"
             priority
@@ -131,9 +132,11 @@ export default function PropertyGallery({ images, title }: PropertyGalleryProps)
                 )}
               >
                 <Image
-                  src={img}
+                  src={getCardThumbnailUrl(img)}
                   alt={`${title} - مصغّرة ${i + 1}`}
                   fill
+                  loading="lazy"
+                  unoptimized={isPrecompressedWebp(img)}
                   className="object-cover"
                   sizes="80px"
                 />
@@ -165,6 +168,7 @@ export default function PropertyGallery({ images, title }: PropertyGalleryProps)
               src={images[selectedIndex]}
               alt={`${title} - صورة ${selectedIndex + 1}`}
               fill
+              unoptimized={isPrecompressedWebp(images[selectedIndex])}
               className="object-contain"
               sizes="100vw"
             />
@@ -206,9 +210,11 @@ export default function PropertyGallery({ images, title }: PropertyGalleryProps)
                 )}
               >
                 <Image
-                  src={img}
+                  src={getCardThumbnailUrl(img)}
                   alt={`مصغّرة ${i + 1}`}
                   fill
+                  loading="lazy"
+                  unoptimized={isPrecompressedWebp(img)}
                   className="object-cover"
                   sizes="64px"
                 />

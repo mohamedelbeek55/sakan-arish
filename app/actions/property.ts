@@ -1,13 +1,12 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
 import {
   upsertProperty,
   updatePropertyStatus,
   deleteProperty,
-  getPropertyById,
   recordWhatsAppClick,
 } from "@/lib/properties-store";
 import { requireAdmin } from "@/lib/auth";
@@ -39,6 +38,48 @@ function checkClickThrottle(ip: string): boolean {
 
   record.count += 1;
   return true;
+}
+
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "youtu.be",
+  "www.youtu.be",
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
+]);
+
+function isValidYouTubeUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === "https:" &&
+      ALLOWED_YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase())
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isValidMapsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === "maps.google.com" || host === "maps.app.goo.gl") {
+      return true;
+    }
+    if (host === "www.google.com" || host === "google.com") {
+      return parsed.pathname.startsWith("/maps");
+    }
+    if (host === "goo.gl") {
+      return parsed.pathname.startsWith("/maps");
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 const propertyServerSchema = z
@@ -89,11 +130,10 @@ const propertyServerSchema = z
       .nullable()
       .transform((val) => {
         if (!val || !val.trim()) return null;
-        const trimmed = val.trim();
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-          return `https://${trimmed}`;
-        }
-        return trimmed;
+        return val.trim();
+      })
+      .refine((val) => val === null || isValidYouTubeUrl(val), {
+        message: "رابط يوتيوب يجب أن يبدأ بـ https:// ومن نطاق YouTube الرسمي فقط",
       }),
     description: z
       .string()
@@ -118,11 +158,10 @@ const propertyServerSchema = z
       .nullable()
       .transform((val) => {
         if (!val || !val.trim()) return null;
-        const trimmed = val.trim();
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-          return `https://${trimmed}`;
-        }
-        return trimmed;
+        return val.trim();
+      })
+      .refine((val) => val === null || isValidMapsUrl(val), {
+        message: "رابط الخريطة يجب أن يبدأ بـ https:// ومن Google Maps فقط",
       }),
     floor: z
       .number()
@@ -165,6 +204,10 @@ const propertyServerSchema = z
         { message: "تاريخ المعاينة يجب أن يكون بصيغة تاريخ ISO صالحة" }
       )
       .transform((val) => (val && val.trim() ? new Date(val).toISOString() : null)),
+    provider_type: z
+      .enum(["owner", "broker"])
+      .optional()
+      .nullable(),
     owner_phone: z
       .string()
       .optional()
@@ -247,6 +290,7 @@ export async function savePropertyAction(rawData: unknown): Promise<{
     contract_months: data.contract_months ?? null,
     students_per_room: data.students_per_room ?? null,
     last_verified_at: data.last_verified_at ?? null,
+    provider_type: data.provider_type ?? null,
   });
 
   if (!result.success) {
@@ -257,8 +301,10 @@ export async function savePropertyAction(rawData: unknown): Promise<{
   }
 
   // 5. Revalidate cache
+  updateTag("properties");
   revalidatePath("/");
   revalidatePath("/admin/dashboard");
+  revalidatePath("/sitemap.xml");
   if (result.property?.id) {
     revalidatePath(`/property/${result.property.id}`);
   }
@@ -284,6 +330,7 @@ export async function updateStatusAction(
   const result = await updatePropertyStatus(id, status);
 
   if (result.success) {
+    updateTag("properties");
     revalidatePath("/");
     revalidatePath("/admin/dashboard");
     revalidatePath(`/property/${id}`);
@@ -307,8 +354,11 @@ export async function deletePropertyAction(
   const result = await deleteProperty(id);
 
   if (result.success) {
+    updateTag("properties");
     revalidatePath("/");
     revalidatePath("/admin/dashboard");
+    revalidatePath(`/property/${id}`);
+    revalidatePath("/sitemap.xml");
   }
 
   return result;

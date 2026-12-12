@@ -88,12 +88,16 @@ ALTER TABLE public.properties
     ADD COLUMN IF NOT EXISTS deposit NUMERIC DEFAULT NULL,
     ADD COLUMN IF NOT EXISTS contract_months INT DEFAULT NULL,
     ADD COLUMN IF NOT EXISTS students_per_room INT DEFAULT NULL,
-    ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMP WITH TIME ZONE DEFAULT NULL;
+    ADD COLUMN IF NOT EXISTS last_verified_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
+    ADD COLUMN IF NOT EXISTS provider_type TEXT DEFAULT NULL;
 
--- Remove columns if they existed previously to prevent leaks and race conditions
-ALTER TABLE public.properties 
-    DROP COLUMN IF EXISTS owner_phone,
-    DROP COLUMN IF EXISTS whatsapp_clicks;
+ALTER TABLE public.properties
+    DROP CONSTRAINT IF EXISTS check_properties_provider_type;
+ALTER TABLE public.properties
+    ADD CONSTRAINT check_properties_provider_type
+    CHECK (provider_type IS NULL OR provider_type IN ('owner', 'broker'));
+
+-- Legacy column migration & cleanup runs after `public.property_private` is created (see Section 3).
 
 -- Ensure defaults for extended columns are strictly NULL
 ALTER TABLE public.properties 
@@ -102,7 +106,8 @@ ALTER TABLE public.properties
     ALTER COLUMN deposit DROP DEFAULT,
     ALTER COLUMN contract_months DROP DEFAULT,
     ALTER COLUMN students_per_room DROP DEFAULT,
-    ALTER COLUMN last_verified_at DROP DEFAULT;
+    ALTER COLUMN last_verified_at DROP DEFAULT,
+    ALTER COLUMN provider_type DROP DEFAULT;
 
 -- Constraint: available beds cannot exceed total beds
 ALTER TABLE public.properties 
@@ -153,6 +158,36 @@ CREATE POLICY "Admin property_private delete"
 ON public.property_private FOR DELETE
 TO authenticated
 USING (public.is_admin());
+
+-- Safely and idempotently migrate any legacy `properties.owner_phone` values
+-- into `public.property_private` before dropping legacy columns.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'properties'
+          AND column_name = 'owner_phone'
+    ) THEN
+        EXECUTE '
+            INSERT INTO public.property_private (property_id, owner_phone)
+            SELECT id, TRIM(owner_phone)
+            FROM public.properties
+            WHERE owner_phone IS NOT NULL
+              AND TRIM(owner_phone) <> ''''
+            ON CONFLICT (property_id) DO UPDATE
+            SET owner_phone = COALESCE(
+                NULLIF(TRIM(public.property_private.owner_phone), ''''),
+                EXCLUDED.owner_phone
+            )
+        ';
+    END IF;
+END $$;
+
+ALTER TABLE public.properties
+    DROP COLUMN IF EXISTS owner_phone,
+    DROP COLUMN IF EXISTS whatsapp_clicks;
 
 -- ------------------------------------------------------------------------------
 -- 4. Row Level Security (RLS) for Properties Table
@@ -233,11 +268,8 @@ DROP POLICY IF EXISTS "Admin submissions select" ON public.submissions;
 DROP POLICY IF EXISTS "Admin submissions update" ON public.submissions;
 DROP POLICY IF EXISTS "Admin submissions delete" ON public.submissions;
 
--- (A) Anonymous & authenticated users can INSERT submissions (public submission form)
-CREATE POLICY "Public submissions insert"
-ON public.submissions FOR INSERT
-TO public
-WITH CHECK (true);
+-- Public submissions insert is intentionally disabled while launch intake is WhatsApp + admin dashboard only.
+-- Only verified admins can read, update, or delete rows in `public.submissions`.
 
 -- (B) Admin-only SELECT, UPDATE, DELETE
 CREATE POLICY "Admin submissions select"
@@ -266,23 +298,81 @@ CREATE TABLE IF NOT EXISTS public.property_clicks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_property_clicks_property_id ON public.property_clicks (property_id);
+CREATE INDEX IF NOT EXISTS idx_property_clicks_created_at ON public.property_clicks (created_at DESC);
 
 ALTER TABLE public.property_clicks ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public property clicks insert" ON public.property_clicks;
 DROP POLICY IF EXISTS "Admin property clicks select" ON public.property_clicks;
 
--- (A) Any visitor can log a WhatsApp click (requires valid property_id)
-CREATE POLICY "Public property clicks insert"
-ON public.property_clicks FOR INSERT
-TO public
-WITH CHECK (property_id IS NOT NULL);
-
--- (B) Admin-only analytics read access
+-- Direct anonymous inserts are disabled; clicks must go through the rate-limited RPC below.
+-- (A) Admin-only analytics read access
 CREATE POLICY "Admin property clicks select"
 ON public.property_clicks FOR SELECT
 TO authenticated
 USING (public.is_admin());
+
+-- (B) Rate-limited public RPC to log WhatsApp interaction clicks safely
+CREATE OR REPLACE FUNCTION public.log_property_click(p_property_id UUID)
+RETURNS boolean AS $$
+DECLARE
+    v_recent_property_clicks INT;
+    v_recent_total_clicks INT;
+BEGIN
+    IF p_property_id IS NULL THEN
+        RETURN false;
+    END IF;
+
+    -- Ensure the target property actually exists
+    IF NOT EXISTS (SELECT 1 FROM public.properties WHERE id = p_property_id) THEN
+        RETURN false;
+    END IF;
+
+    -- Cap per-property burst (max 30 clicks/min) and global burst (max 200 clicks/min)
+    SELECT COUNT(*) INTO v_recent_property_clicks
+    FROM public.property_clicks
+    WHERE property_id = p_property_id
+      AND created_at > NOW() - INTERVAL '1 minute';
+
+    IF v_recent_property_clicks >= 30 THEN
+        RETURN false;
+    END IF;
+
+    SELECT COUNT(*) INTO v_recent_total_clicks
+    FROM public.property_clicks
+    WHERE created_at > NOW() - INTERVAL '1 minute';
+
+    IF v_recent_total_clicks >= 200 THEN
+        RETURN false;
+    END IF;
+
+    INSERT INTO public.property_clicks (property_id)
+    VALUES (p_property_id);
+
+    RETURN true;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+REVOKE ALL ON FUNCTION public.log_property_click(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.log_property_click(UUID) TO anon, authenticated;
+
+-- (C) Admin-only aggregated click counts per property (avoids 1000-row PostgREST select cap)
+CREATE OR REPLACE FUNCTION public.get_property_click_counts()
+RETURNS TABLE (property_id UUID, click_count BIGINT) AS $$
+BEGIN
+    IF NOT public.is_admin() THEN
+        RAISE EXCEPTION 'غير مصرح لك بتنفيذ هذه العملية' USING ERRCODE = '42501';
+    END IF;
+
+    RETURN QUERY
+    SELECT pc.property_id, COUNT(*)::BIGINT AS click_count
+    FROM public.property_clicks pc
+    GROUP BY pc.property_id;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
+
+REVOKE ALL ON FUNCTION public.get_property_click_counts() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.get_property_click_counts() TO authenticated;
 
 -- ------------------------------------------------------------------------------
 -- 7. Atomic Submission Approval Function (PostgreSQL RPC)

@@ -80,6 +80,7 @@ export default function YouTubeEmbed({ url, className }: YouTubeEmbedProps) {
               src={thumbnailUrl}
               alt="معاينة فيديو السكن"
               fill
+              loading="lazy"
               className="object-cover opacity-85 transition-transform duration-300 group-hover:scale-105 group-hover:opacity-95"
               sizes="(max-width: 768px) 100vw, 60vw"
             />

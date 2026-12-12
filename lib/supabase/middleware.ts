@@ -1,16 +1,47 @@
+
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 export async function updateSession(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  // Skip Supabase Auth checks on all public routes.
+  const isAdminRoute =
+    pathname === "/admin" || pathname.startsWith("/admin/");
+
+  if (!isAdminRoute) {
+    return NextResponse.next({ request });
+  }
+
+  const isLoginRoute =
+    pathname === "/admin/login" ||
+    pathname.startsWith("/admin/login/");
+
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseKey =
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+
+  // Fail closed when Supabase configuration is missing.
+  if (!supabaseUrl || !supabaseKey) {
+    if (isLoginRoute) {
+      return NextResponse.next({ request });
+    }
+
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/admin/login";
+    loginUrl.searchParams.set("error", "config");
+
+    return NextResponse.redirect(loginUrl);
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   });
 
   const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL || "https://placeholder-project.supabase.co",
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-      "placeholder-anon-key",
+    supabaseUrl,
+    supabaseKey,
     {
       cookies: {
         getAll() {
@@ -20,9 +51,11 @@ export async function updateSession(request: NextRequest) {
           cookiesToSet.forEach(({ name, value }) =>
             request.cookies.set(name, value)
           );
+
           supabaseResponse = NextResponse.next({
             request,
           });
+
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
           );
@@ -33,26 +66,15 @@ export async function updateSession(request: NextRequest) {
 
   const {
     data: { user },
+    error,
   } = await supabase.auth.getUser();
 
-  const isAuth = !!user;
+  // Authentication errors must not grant access.
+  if ((!user || error) && !isLoginRoute) {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/admin/login";
 
-  // Protect admin routes (except login)
-  if (
-    !isAuth &&
-    request.nextUrl.pathname.startsWith("/admin") &&
-    !request.nextUrl.pathname.startsWith("/admin/login")
-  ) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/admin/login";
-    return NextResponse.redirect(url);
-  }
-
-  // Redirect authenticated users away from login page
-  if (isAuth && request.nextUrl.pathname === "/admin/login") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/admin/dashboard";
-    return NextResponse.redirect(url);
+    return NextResponse.redirect(loginUrl);
   }
 
   return supabaseResponse;
